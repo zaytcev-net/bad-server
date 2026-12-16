@@ -1,8 +1,11 @@
 import { NextFunction, Request, Response } from 'express'
-import { FilterQuery } from 'mongoose'
+import { QueryFilter } from 'mongoose'
 import NotFoundError from '../errors/not-found-error'
 import Order from '../models/order'
 import User, { IUser } from '../models/user'
+import getPagination from '../utils/pagination'
+import BadRequestError from '../errors/bad-request-error'
+import escapeRegExp from '../utils/escapeRegExp'
 
 // TODO: Добавить guard admin
 // eslint-disable-next-line max-len
@@ -14,8 +17,6 @@ export const getCustomers = async (
 ) => {
     try {
         const {
-            page = 1,
-            limit = 10,
             sortField = 'createdAt',
             sortOrder = 'desc',
             registrationDateFrom,
@@ -29,83 +30,98 @@ export const getCustomers = async (
             search,
         } = req.query
 
-        const filters: FilterQuery<Partial<IUser>> = {}
+        const filters: QueryFilter<Partial<IUser>> = {}
 
-        if (registrationDateFrom) {
-            filters.createdAt = {
-                ...filters.createdAt,
-                $gte: new Date(registrationDateFrom as string),
+        if (registrationDateFrom || registrationDateTo) {
+            const dateFilter: { $gte?: Date; $lte?: Date } = {}
+
+            if (registrationDateFrom) {
+                dateFilter.$gte = new Date(registrationDateFrom as string)
             }
+
+            if (registrationDateTo) {
+                const endOfDay = new Date(registrationDateTo as string)
+                endOfDay.setHours(23, 59, 59, 999)
+                dateFilter.$lte = endOfDay
+            }
+
+            filters.createdAt = dateFilter
         }
 
-        if (registrationDateTo) {
-            const endOfDay = new Date(registrationDateTo as string)
-            endOfDay.setHours(23, 59, 59, 999)
-            filters.createdAt = {
-                ...filters.createdAt,
-                $lte: endOfDay,
+        if (lastOrderDateFrom || lastOrderDateTo) {
+            const dateFilter: { $gte?: Date; $lte?: Date } = {}
+
+            if (lastOrderDateFrom) {
+                dateFilter.$gte = new Date(lastOrderDateFrom as string)
             }
+
+            if (lastOrderDateTo) {
+                const endOfDay = new Date(lastOrderDateTo as string)
+                endOfDay.setHours(23, 59, 59, 999)
+                dateFilter.$lte = endOfDay
+            }
+
+            filters.lastOrderDate = dateFilter
         }
 
-        if (lastOrderDateFrom) {
-            filters.lastOrderDate = {
-                ...filters.lastOrderDate,
-                $gte: new Date(lastOrderDateFrom as string),
+        if (totalAmountFrom || totalAmountTo) {
+            const amountFilter: { $gte?: number; $lte?: number } = {}
+
+            if (totalAmountFrom) {
+                amountFilter.$gte = Number(totalAmountFrom)
             }
+
+            if (totalAmountTo) {
+                amountFilter.$lte = Number(totalAmountTo)
+            }
+
+            filters.totalAmount = amountFilter
         }
 
-        if (lastOrderDateTo) {
-            const endOfDay = new Date(lastOrderDateTo as string)
-            endOfDay.setHours(23, 59, 59, 999)
-            filters.lastOrderDate = {
-                ...filters.lastOrderDate,
-                $lte: endOfDay,
+        if (orderCountFrom || orderCountTo) {
+            const countFilter: { $gte?: number; $lte?: number } = {}
+
+            if (orderCountFrom) {
+                countFilter.$gte = Number(orderCountFrom)
             }
+
+            if (orderCountTo) {
+                countFilter.$lte = Number(orderCountTo)
+            }
+
+            filters.orderCount = countFilter
         }
 
-        if (totalAmountFrom) {
-            filters.totalAmount = {
-                ...filters.totalAmount,
-                $gte: Number(totalAmountFrom),
+        if (search !== undefined) {
+            if (typeof search !== 'string') {
+                throw new BadRequestError(
+                    'Поисковый запрос должен быть строкой'
+                )
             }
-        }
 
-        if (totalAmountTo) {
-            filters.totalAmount = {
-                ...filters.totalAmount,
-                $lte: Number(totalAmountTo),
+            if (search.length > 100) {
+                throw new BadRequestError(
+                    'Длина поискового запроса не должна превышать 100 символов'
+                )
             }
-        }
 
-        if (orderCountFrom) {
-            filters.orderCount = {
-                ...filters.orderCount,
-                $gte: Number(orderCountFrom),
+            if (search.length > 0) {
+                const searchRegex = new RegExp(escapeRegExp(search), 'i')
+
+                const orders = await Order.find(
+                    {
+                        deliveryAddress: searchRegex,
+                    },
+                    '_id'
+                )
+
+                const orderIds = orders.map((order) => order._id)
+
+                filters.$or = [
+                    { name: searchRegex },
+                    { lastOrder: { $in: orderIds } },
+                ]
             }
-        }
-
-        if (orderCountTo) {
-            filters.orderCount = {
-                ...filters.orderCount,
-                $lte: Number(orderCountTo),
-            }
-        }
-
-        if (search) {
-            const searchRegex = new RegExp(search as string, 'i')
-            const orders = await Order.find(
-                {
-                    $or: [{ deliveryAddress: searchRegex }],
-                },
-                '_id'
-            )
-
-            const orderIds = orders.map((order) => order._id)
-
-            filters.$or = [
-                { name: searchRegex },
-                { lastOrder: { $in: orderIds } },
-            ]
         }
 
         const sort: { [key: string]: any } = {}
@@ -114,10 +130,12 @@ export const getCustomers = async (
             sort[sortField as string] = sortOrder === 'desc' ? -1 : 1
         }
 
+        const { page, limit, skip } = getPagination(req, 10)
+
         const options = {
             sort,
-            skip: (Number(page) - 1) * Number(limit),
-            limit: Number(limit),
+            skip,
+            limit,
         }
 
         const users = await User.find(filters, null, options).populate([
@@ -137,15 +155,15 @@ export const getCustomers = async (
         ])
 
         const totalUsers = await User.countDocuments(filters)
-        const totalPages = Math.ceil(totalUsers / Number(limit))
+        const totalPages = Math.ceil(totalUsers / limit)
 
         res.status(200).json({
             customers: users,
             pagination: {
                 totalUsers,
                 totalPages,
-                currentPage: Number(page),
-                pageSize: Number(limit),
+                currentPage: page,
+                pageSize: limit,
             },
         })
     } catch (error) {

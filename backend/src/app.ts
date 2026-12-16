@@ -12,13 +12,20 @@ import routes from './routes'
 const { PORT = 3000 } = process.env
 const app = express()
 
+app.set('trust proxy', 1)
+
 app.use(cookieParser())
 
 app.use(cors())
 // app.use(cors({ origin: ORIGIN_ALLOW, credentials: true }));
 // app.use(express.static(path.join(__dirname, 'public')));
 
-app.use(express.static(path.join(__dirname, 'public')))
+app.use(
+    `/${process.env.UPLOAD_PATH || 'images'}`,
+    express.static(
+        path.join(__dirname, 'public', process.env.UPLOAD_PATH || 'images')
+    )
+)
 
 app.use(urlencoded({ extended: true }))
 app.use(json())
@@ -33,7 +40,9 @@ app.use(errorHandler)
 const bootstrap = async () => {
     try {
         await mongoose.connect(DB_ADDRESS)
-        await app.listen(PORT, () => console.log('ok'))
+        await app.listen(PORT, () => {
+            console.info(`Сервер запущен на порту ${PORT}`)
+        })
     } catch (error) {
         console.error(error)
     }

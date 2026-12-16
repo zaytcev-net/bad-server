@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import mongoose, { Document, HydratedDocument, Model, Types } from 'mongoose'
 import validator from 'validator'
+import bcrypt from 'bcryptjs'
 import md5 from 'md5'
 
 import { ACCESS_TOKEN, REFRESH_TOKEN } from '../config'
@@ -106,7 +107,13 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
         toJSON: {
             virtuals: true,
             transform: (_doc, ret) => {
-                const { tokens: _tokens, password: _password, _id, roles: _roles, ...rest } = ret
+                const {
+                    tokens: _tokens,
+                    password: _password,
+                    _id,
+                    roles: _roles,
+                    ...rest
+                } = ret
                 return rest
             },
         },
@@ -117,7 +124,7 @@ const userSchema = new mongoose.Schema<IUser, IUserModel, IUserMethods>(
 // Меняю из-за несовместимости мажорных версий Mongoose 8 и Mongoose 9
 userSchema.pre('save', async function hashingPassword() {
     if (this.isModified('password')) {
-        this.password = md5(this.password)
+        this.password = await bcrypt.hash(this.password, 12)
     }
 })
 
@@ -173,13 +180,34 @@ userSchema.statics.findUserByCredentials = async function findByCredentials(
 ) {
     const user = await this.findOne({ email })
         .select('+password')
-        .orFail(() => new UnauthorizedError('Неправильные почта или пароль'))
-    const passwdMatch = md5(password) === user.password
-    if (!passwdMatch) {
-        return Promise.reject(
-            new UnauthorizedError('Неправильные почта или пароль')
-        )
+        .orFail(() => new UnauthorizedError('Неправильная почта или пароль'))
+
+    let passwdMatch = false
+
+    // Проверяем, соответствует ли сохранённый хеш формату bcrypt
+    const isBcryptHash = /^\$2[ab]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(
+        user.password
+    )
+
+    // Проверяем формат старого MD5-хеша
+    const isMd5Hash = /^[a-fA-F0-9]{32}$/.test(user.password)
+
+    if (isBcryptHash) {
+        passwdMatch = await bcrypt.compare(password, user.password)
+    } else if (isMd5Hash) {
+        passwdMatch = md5(password) === user.password
+
+        if (passwdMatch) {
+            // При успешном входе переводим пользователя на bcrypt
+            user.password = password
+            await user.save()
+        }
     }
+
+    if (!passwdMatch) {
+        throw new UnauthorizedError('Неправильная почта или пароль')
+    }
+
     return user
 }
 

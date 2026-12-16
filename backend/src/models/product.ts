@@ -48,24 +48,78 @@ const cardsSchema = new mongoose.Schema<IProduct>(
 
 cardsSchema.index({ title: 'text' })
 
-// Можно лучше: удалять старое изображением перед обновлением сущности
-cardsSchema.pre('findOneAndUpdate', async function deleteOldImage() {
-    // @ts-ignore
-    const updateImage = this.getUpdate().$set?.image
-    const docToUpdate = await this.model.findOne(this.getQuery())
-    if (updateImage && docToUpdate) {
-        unlink(
-            join(__dirname, `../public/${docToUpdate.image.fileName}`),
-            (err) => console.log(err)
+// Безопасно удаляет изображение из публичной директории.
+const deleteImage = (fileName: string): void => {
+    const publicPath = process.env.UPLOAD_PATH || 'images'
+    const prefix = `/${publicPath}/`
+
+    if (
+        !/^[a-zA-Z0-9_-]+$/.test(publicPath) ||
+        typeof fileName !== 'string' ||
+        !fileName.startsWith(prefix)
+    ) {
+        console.error('Некорректный путь к изображению')
+        return
+    }
+
+    const actualFileName = fileName.slice(prefix.length)
+
+    if (
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|gif)$/i.test(
+            actualFileName
         )
+    ) {
+        console.error('Некорректное имя файла изображения')
+        return
+    }
+
+    const imagePath = join(__dirname, '../public', publicPath, actualFileName)
+
+    unlink(imagePath, (err) => {
+        if (err && err.code !== 'ENOENT') {
+            console.error('Ошибка удаления изображения:', err)
+        }
+    })
+}
+
+// Сохраняем имя старого изображения до обновления товара.
+cardsSchema.pre('findOneAndUpdate', async function saveOldImage() {
+    // @ts-ignore
+    const update = this.getUpdate() as Record<string, any> | null
+    const updateImage = update?.$set?.image ?? update?.image
+
+    if (!updateImage) {
+        return
+    }
+
+    const docToUpdate = await this.model.findOne(this.getQuery())
+
+    if (docToUpdate?.image?.fileName) {
+        ;(this as any).oldImageFileName = docToUpdate.image.fileName
     }
 })
 
-// Можно лучше: удалять файл с изображением после удаление сущности
-cardsSchema.post('findOneAndDelete', async (doc: IProduct) => {
-    unlink(join(__dirname, `../public/${doc.image.fileName}`), (err) =>
-        console.log(err)
-    )
+// Удаляем старое изображение после успешного обновления товара.
+cardsSchema.post(
+    'findOneAndUpdate',
+    async function deleteOldImage(doc: IProduct | null) {
+        const { oldImageFileName } = this as any
+
+        if (
+            oldImageFileName &&
+            doc?.image?.fileName &&
+            oldImageFileName !== doc.image.fileName
+        ) {
+            deleteImage(oldImageFileName)
+        }
+    }
+)
+
+// Удаляем изображение после удаления товара.
+cardsSchema.post('findOneAndDelete', async (doc: IProduct | null) => {
+    if (doc?.image?.fileName) {
+        deleteImage(doc.image.fileName)
+    }
 })
 
 export default mongoose.model<IProduct>('product', cardsSchema)

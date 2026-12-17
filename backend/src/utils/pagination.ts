@@ -8,7 +8,7 @@ interface Pagination {
 }
 
 const MAX_PAGE = 2_147_483_647
-const MAX_LIMIT = 100
+const MAX_LIMIT = 10
 
 export default function getPagination(
     req: Request,
@@ -39,15 +39,14 @@ export default function getPagination(
 
     if (
         !Number.isSafeInteger(parsedLimit) ||
-        parsedLimit < 1 ||
-        parsedLimit > MAX_LIMIT
+        parsedLimit < 1
     ) {
         throw new BadRequestError(
-            `Размер страницы должен быть целым числом от 1 до ${MAX_LIMIT}`
+            'Размер страницы должен быть положительным целым числом'
         )
     }
-
-    const skip = (parsedPage - 1) * parsedLimit
+    const normalizedLimit = Math.min(parsedLimit, MAX_LIMIT)
+    const skip = (parsedPage - 1) * normalizedLimit
 
     if (!Number.isSafeInteger(skip)) {
         throw new BadRequestError('Слишком большой номер страницы')
@@ -55,7 +54,7 @@ export default function getPagination(
 
     return {
         page: parsedPage,
-        limit: parsedLimit,
+        limit: normalizedLimit,
         skip,
     }
 }

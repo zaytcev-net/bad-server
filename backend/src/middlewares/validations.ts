@@ -220,7 +220,7 @@ export const validateOrderQuery = celebrate({
         .keys({
             page: Joi.number().integer().min(1).max(2_147_483_647),
 
-            limit: Joi.number().integer().min(1).max(100),
+            limit: Joi.number().integer().min(1).max(Number.MAX_SAFE_INTEGER),
 
             sortField: Joi.string()
                 .valid('orderNumber', 'status', 'totalAmount', 'createdAt')
@@ -245,6 +245,8 @@ export const validateOrderQuery = celebrate({
 export const validateCustomerQuery = celebrate({
     query: Joi.object()
         .keys({
+            page: Joi.number().integer().min(1).max(2_147_483_647),
+            limit: Joi.number().integer().min(1).max(Number.MAX_SAFE_INTEGER),
             sortField: Joi.string()
                 .valid(
                     'name',

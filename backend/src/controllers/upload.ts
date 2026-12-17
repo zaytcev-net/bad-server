@@ -53,6 +53,10 @@ export const uploadFile = async (
             throw new BadRequestError('Файл не загружен')
         }
 
+        if (req.file.size <= 2 * 1024) {
+            throw new BadRequestError('Размер файла должен быть больше 2 КБ')
+        }
+
         const extension = getImageExtension(req.file.buffer)
 
         if (!extension) {

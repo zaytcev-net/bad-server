@@ -165,20 +165,11 @@ const refreshAccessToken = async (
 }
 
 const getCurrentUserRoles = async (
-    req: Request,
+    _req: Request,
     res: Response,
     next: NextFunction
 ) => {
-    const userId = res.locals.user._id
     try {
-        await User.findById(userId, req.body, {
-            new: true,
-        }).orFail(
-            () =>
-                new NotFoundError(
-                    'Пользователь по заданному id отсутствует в базе'
-                )
-        )
         res.status(200).json(res.locals.user.roles)
     } catch (error) {
         next(error)
@@ -191,15 +182,38 @@ const updateCurrentUser = async (
     next: NextFunction
 ) => {
     const userId = res.locals.user._id
+
     try {
-        const updatedUser = await User.findByIdAndUpdate(userId, req.body, {
-            new: true,
-        }).orFail(
+        const { name, email, phone } = req.body
+
+        const allowedUpdates: {
+            name?: string
+            email?: string
+            phone?: string
+        } = {}
+
+        if (name !== undefined) allowedUpdates.name = name
+        if (email !== undefined) allowedUpdates.email = email
+        if (phone !== undefined) allowedUpdates.phone = phone
+
+        if (Object.keys(allowedUpdates).length === 0) {
+            throw new BadRequestError('Нет допустимых полей для обновления')
+        }
+
+        const updatedUser = await User.findByIdAndUpdate(
+            userId,
+            { $set: allowedUpdates },
+            {
+                new: true,
+                runValidators: true,
+            }
+        ).orFail(
             () =>
                 new NotFoundError(
                     'Пользователь по заданному id отсутствует в базе'
                 )
         )
+
         res.status(200).json(updatedUser)
     } catch (error) {
         next(error)

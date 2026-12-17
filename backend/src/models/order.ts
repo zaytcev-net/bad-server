@@ -1,19 +1,16 @@
 /* eslint-disable prefer-arrow-callback */
 import mongoose, { Document, Schema, Types } from 'mongoose'
 import validator from 'validator'
-import { PaymentType, phoneRegExp } from '../middlewares/validations'
+import { PaymentType, StatusType } from '../constants/order'
+import { phoneRegExp } from '../middlewares/validations'
 import Counter from './counter'
 import User from './user'
 
-export enum StatusType {
-    Cancelled = 'cancelled',
-    Completed = 'completed',
-    New = 'new',
-    Delivering = 'delivering',
-}
+export { StatusType } from '../constants/order'
 
 export interface IOrder extends Document {
-    id: Types.ObjectId
+    _id: Types.ObjectId
+    id: string
     orderNumber: number
     status: string
     totalAmount: number
@@ -72,7 +69,8 @@ const orderSchema: Schema = new Schema(
     { versionKey: false, timestamps: true }
 )
 
-orderSchema.pre('save', async function incrementOrderNumber(next) {
+// Меняю из-за несовместимости мажорных версий Mongoose 8 и Mongoose 9
+orderSchema.pre('save', async function incrementOrderNumber() {
     const order = this
 
     if (order.isNew) {
@@ -84,13 +82,11 @@ orderSchema.pre('save', async function incrementOrderNumber(next) {
 
         order.orderNumber = counter.sequenceValue
     }
-
-    next()
 })
 
-orderSchema.post('save', async function updateUserStats(doc) {
+orderSchema.post('save', async function updateUserStats(doc: IOrder) {
     await User.findById(doc.customer).then(function updateUser(user) {
-        user?.orders.push(doc.id)
+        user?.orders.push(doc._id)
         user?.calculateOrderStats()
     })
 })

@@ -5,3 +5,4 @@ RUN npm ci
 COPY . .
 ENV VITE_API_ORIGIN=/api
 RUN npm run build
+CMD ["sh", "-c", "rm -rf /dist/* && cp -a dist/. /dist/"]

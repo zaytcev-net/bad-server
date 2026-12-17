@@ -5,7 +5,7 @@ services:
     env_file:
       - frontend/.env
     volumes:
-      - frontend:/app/frontend/dist
+      - frontend:/dist
 
   mongo:
     image: mongo:8
@@ -32,8 +32,7 @@ services:
     env_file:
       - backend/.env
     volumes:
-      - ./backend/src:/app/src
-      - public:/app/src/public
+      - public:/app/dist/public
     ports:
       - "127.0.0.1:3000:3000"
     networks:

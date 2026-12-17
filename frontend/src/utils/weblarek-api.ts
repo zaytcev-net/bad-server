@@ -33,6 +33,8 @@ export type ApiListResponse<Type> = {
 class Api {
     private readonly baseUrl: string
     protected options: RequestInit
+    private csrfToken: string | null = null
+    private csrfTokenPromise: Promise<string> | null = null
 
     constructor(baseUrl: string, options: RequestInit = {}) {
         this.baseUrl = baseUrl
@@ -53,12 +55,67 @@ class Api {
                   )
     }
 
+    private getCsrfToken = async (): Promise<string> => {
+        if (this.csrfToken) {
+            return this.csrfToken
+        }
+
+        if (!this.csrfTokenPromise) {
+            this.csrfTokenPromise = (async () => {
+                const response = await fetch(
+                    `${this.baseUrl}/auth/csrf-token`,
+                    {
+                        method: 'GET',
+                        credentials: 'include',
+                    }
+                )
+
+                if (!response.ok) {
+                    throw new Error('Не удалось получить CSRF-токен')
+                }
+
+                const data: { csrfToken?: string } = await response.json()
+
+                if (!data.csrfToken) {
+                    throw new Error('Сервер не вернул CSRF-токен')
+                }
+
+                this.csrfToken = data.csrfToken
+
+                return this.csrfToken
+            })().catch((error: unknown) => {
+                this.csrfTokenPromise = null
+                throw error
+            })
+        }
+
+        return this.csrfTokenPromise
+    }
+
     protected async request<T>(endpoint: string, options: RequestInit) {
         try {
+            const method = (options.method || 'GET').toUpperCase()
+
+            const headers = new Headers(this.options.headers)
+
+            new Headers(options.headers).forEach((value, key) => {
+                headers.set(key, value)
+            })
+
+            const safeMethods = ['GET', 'HEAD', 'OPTIONS']
+
+            if (!safeMethods.includes(method)) {
+                const csrfToken = await this.getCsrfToken()
+                headers.set('X-CSRF-Token', csrfToken)
+            }
+
             const res = await fetch(`${this.baseUrl}${endpoint}`, {
                 ...this.options,
                 ...options,
+                headers,
+                credentials: options.credentials || 'include',
             })
+
             return await this.handleResponse<T>(res)
         } catch (error) {
             return Promise.reject(error)
@@ -67,7 +124,7 @@ class Api {
 
     private refreshToken = () => {
         return this.request<UserResponseToken>('/auth/token', {
-            method: 'GET',
+            method: 'POST',
             credentials: 'include',
         })
     }
@@ -75,19 +132,34 @@ class Api {
     protected requestWithRefresh = async <T>(
         endpoint: string,
         options: RequestInit
-    ) => {
+    ): Promise<T> => {
         try {
             return await this.request<T>(endpoint, options)
         } catch (error) {
-            const refreshData = await this.refreshToken()
-            if (!refreshData.success) {
-                return Promise.reject(refreshData)
+            // Обновляем токен только при 401 Unauthorized.
+            if (
+                typeof error !== 'object' ||
+                error === null ||
+                !('statusCode' in error) ||
+                error.statusCode !== 401
+            ) {
+                throw error
             }
+
+            // Получаем новый access-токен.
+            const refreshData = await this.refreshToken()
+
+            if (!refreshData.success) {
+                throw refreshData
+            }
+
             setCookie('accessToken', refreshData.accessToken)
+
+            // Повторяем исходный запрос с новым токеном.
             return await this.request<T>(endpoint, {
                 ...options,
                 headers: {
-                    ...options.headers,
+                    ...(options.headers as Record<string, string>),
                     Authorization: `Bearer ${getCookie('accessToken')}`,
                 },
             })
@@ -293,13 +365,12 @@ export class WebLarekAPI extends Api implements IWebLarekAPI {
 
     logoutUser = () => {
         return this.request<ServerResponse<unknown>>('/auth/logout', {
-            method: 'GET',
+            method: 'POST',
             credentials: 'include',
         })
     }
 
     createProduct = (data: Omit<IProduct, '_id'>) => {
-        console.log(data)
         return this.requestWithRefresh<IProduct>('/product', {
             method: 'POST',
             body: JSON.stringify(data),

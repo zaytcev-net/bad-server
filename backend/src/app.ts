@@ -9,6 +9,7 @@ import path from 'path'
 import { DB_ADDRESS } from './config'
 import errorHandler from './middlewares/error-handler'
 import routes from './routes'
+import { doubleCsrfProtection } from './middlewares/csrf'
 
 const { PORT = 3000 } = process.env
 const app = express()
@@ -41,6 +42,8 @@ app.use(
 
 app.use(urlencoded({ extended: true, limit: '100kb' }))
 app.use(json({ limit: '100kb' }))
+
+app.use(doubleCsrfProtection)
 
 app.use(routes)
 app.use(errors())

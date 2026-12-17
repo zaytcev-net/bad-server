@@ -17,8 +17,15 @@ import {
     validateAuthentication,
     validateUserBody,
 } from '../middlewares/validations'
+import { generateCsrfToken } from '../middlewares/csrf'
 
 const authRouter = Router()
+
+authRouter.get('/csrf-token', (req, res) => {
+    const csrfToken = generateCsrfToken(req, res)
+
+    res.status(200).json({ csrfToken })
+})
 
 authRouter.get('/user', auth, getCurrentUser)
 authRouter.patch('/me', auth, updateCurrentUser)

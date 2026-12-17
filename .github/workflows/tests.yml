@@ -38,10 +38,12 @@ jobs:
 
           access_secret = secrets.token_hex(32)
           refresh_secret = secrets.token_hex(32)
+          csrf_secret = secrets.token_hex(32)
 
           addition = (
               f"      AUTH_ACCESS_TOKEN_SECRET: {access_secret}\n"
               f"      AUTH_REFRESH_TOKEN_SECRET: {refresh_secret}\n"
+              f"      CSRF_SECRET: {csrf_secret}\n"
           )
 
           compose_file.write_text(content.replace(marker, marker + addition))

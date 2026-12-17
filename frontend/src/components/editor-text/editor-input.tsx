@@ -12,6 +12,20 @@ type EditorInputProps = {
     onChange: (value: string) => void
 }
 
+function validateLink(value: string): string | null {
+    try {
+        const url = new URL(value.trim())
+
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+            return null
+        }
+
+        return url.href
+    } catch {
+        return null
+    }
+}
+
 export default function EditorInput({ onChange, value }: EditorInputProps) {
     function handleChangeElement(e: ContentEditableEvent) {
         onChange(e.target.value)
@@ -23,14 +37,21 @@ export default function EditorInput({ onChange, value }: EditorInputProps) {
         ({ $selection }) => {
             if ($selection?.nodeName === 'A') {
                 document.execCommand('unlink')
-            } else {
-                // eslint-disable-next-line no-alert
-                document.execCommand(
-                    'createLink',
-                    false,
-                    prompt('URL', '') || undefined
-                )
+                return
             }
+
+            const input = prompt('Введите URL (http:// или https://)', '')
+
+            if (!input) return
+
+            const safeUrl = validateLink(input)
+
+            if (!safeUrl) {
+                alert('Допустимы только ссылки с http:// или https://')
+                return
+            }
+
+            document.execCommand('createLink', false, safeUrl)
         }
     )
 

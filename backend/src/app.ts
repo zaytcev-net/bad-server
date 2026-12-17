@@ -3,6 +3,7 @@ import cookieParser from 'cookie-parser'
 import cors from 'cors'
 import 'dotenv/config'
 import express, { json, urlencoded } from 'express'
+import helmet from 'helmet'
 import mongoose from 'mongoose'
 import path from 'path'
 import { DB_ADDRESS } from './config'
@@ -14,11 +15,22 @@ const app = express()
 
 app.set('trust proxy', 1)
 
+app.use(helmet())
+
 app.use(cookieParser())
 
-app.use(cors())
-// app.use(cors({ origin: ORIGIN_ALLOW, credentials: true }));
-// app.use(express.static(path.join(__dirname, 'public')));
+const allowedOrigin = process.env.ORIGIN_ALLOW
+
+if (!allowedOrigin) {
+    throw new Error('Переменная ORIGIN_ALLOW не задана')
+}
+
+app.use(
+    cors({
+        origin: allowedOrigin,
+        credentials: true,
+    })
+)
 
 app.use(
     `/${process.env.UPLOAD_PATH || 'images'}`,
@@ -27,10 +39,9 @@ app.use(
     )
 )
 
-app.use(urlencoded({ extended: true }))
-app.use(json())
+app.use(urlencoded({ extended: true, limit: '100kb' }))
+app.use(json({ limit: '100kb' }))
 
-app.options('*', cors())
 app.use(routes)
 app.use(errors())
 app.use(errorHandler)

@@ -1,7 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
-import { QueryFilter } from 'mongoose'
 import NotFoundError from '../errors/not-found-error'
-import Order from '../models/order'
 import User, { IUser } from '../models/user'
 import getPagination from '../utils/pagination'
 import BadRequestError from '../errors/bad-request-error'
@@ -30,17 +28,17 @@ export const getCustomers = async (
             search,
         } = req.query
 
-        const filters: QueryFilter<Partial<IUser>> = {}
+        const filters: Record<string, unknown> = {}
 
         if (registrationDateFrom || registrationDateTo) {
-            const dateFilter: { $gte?: Date; $lte?: Date } = {}
+            const dateFilter: Record<string, Date> = {}
 
             if (registrationDateFrom) {
-                dateFilter.$gte = new Date(registrationDateFrom as string)
+                dateFilter.$gte = new Date(String(registrationDateFrom))
             }
 
             if (registrationDateTo) {
-                const endOfDay = new Date(registrationDateTo as string)
+                const endOfDay = new Date(String(registrationDateTo))
                 endOfDay.setHours(23, 59, 59, 999)
                 dateFilter.$lte = endOfDay
             }
@@ -49,14 +47,14 @@ export const getCustomers = async (
         }
 
         if (lastOrderDateFrom || lastOrderDateTo) {
-            const dateFilter: { $gte?: Date; $lte?: Date } = {}
+            const dateFilter: Record<string, Date> = {}
 
             if (lastOrderDateFrom) {
-                dateFilter.$gte = new Date(lastOrderDateFrom as string)
+                dateFilter.$gte = new Date(String(lastOrderDateFrom))
             }
 
             if (lastOrderDateTo) {
-                const endOfDay = new Date(lastOrderDateTo as string)
+                const endOfDay = new Date(String(lastOrderDateTo))
                 endOfDay.setHours(23, 59, 59, 999)
                 dateFilter.$lte = endOfDay
             }
@@ -64,101 +62,187 @@ export const getCustomers = async (
             filters.lastOrderDate = dateFilter
         }
 
-        if (totalAmountFrom || totalAmountTo) {
-            const amountFilter: { $gte?: number; $lte?: number } = {}
+        if (totalAmountFrom !== undefined || totalAmountTo !== undefined) {
+            const amountFilter: Record<string, number> = {}
 
-            if (totalAmountFrom) {
+            if (totalAmountFrom !== undefined) {
                 amountFilter.$gte = Number(totalAmountFrom)
             }
 
-            if (totalAmountTo) {
+            if (totalAmountTo !== undefined) {
                 amountFilter.$lte = Number(totalAmountTo)
             }
 
             filters.totalAmount = amountFilter
         }
 
-        if (orderCountFrom || orderCountTo) {
-            const countFilter: { $gte?: number; $lte?: number } = {}
+        if (orderCountFrom !== undefined || orderCountTo !== undefined) {
+            const countFilter: Record<string, number> = {}
 
-            if (orderCountFrom) {
+            if (orderCountFrom !== undefined) {
                 countFilter.$gte = Number(orderCountFrom)
             }
 
-            if (orderCountTo) {
+            if (orderCountTo !== undefined) {
                 countFilter.$lte = Number(orderCountTo)
             }
 
             filters.orderCount = countFilter
         }
 
-        if (search !== undefined) {
-            if (typeof search !== 'string') {
-                throw new BadRequestError(
-                    'Поисковый запрос должен быть строкой'
-                )
-            }
-
-            if (search.length > 100) {
-                throw new BadRequestError(
-                    'Длина поискового запроса не должна превышать 100 символов'
-                )
-            }
-
-            if (search.length > 0) {
-                const searchRegex = new RegExp(escapeRegExp(search), 'i')
-
-                const orders = await Order.find(
-                    {
-                        deliveryAddress: searchRegex,
-                    },
-                    '_id'
-                )
-
-                const orderIds = orders.map((order) => order._id)
-
-                filters.$or = [
-                    { name: searchRegex },
-                    { lastOrder: { $in: orderIds } },
-                ]
-            }
-        }
-
-        const sort: { [key: string]: any } = {}
-
-        if (sortField && sortOrder) {
-            sort[sortField as string] = sortOrder === 'desc' ? -1 : 1
-        }
-
         const { page, limit, skip } = getPagination(req, 10)
 
-        const options = {
-            sort,
-            skip,
-            limit,
+        const pipeline: any[] = [{ $match: filters }]
+
+        if (typeof search === 'string' && search.length > 0) {
+            const searchRegex = new RegExp(escapeRegExp(search), 'i')
+
+            pipeline.push(
+                {
+                    $lookup: {
+                        from: 'orders',
+                        localField: 'lastOrder',
+                        foreignField: '_id',
+                        as: 'lastOrderInfo',
+                    },
+                },
+                {
+                    $match: {
+                        $or: [
+                            { name: searchRegex },
+                            { 'lastOrderInfo.deliveryAddress': searchRegex },
+                        ],
+                    },
+                }
+            )
         }
 
-        const users = await User.find(filters, null, options).populate([
-            'orders',
-            {
-                path: 'lastOrder',
-                populate: {
-                    path: 'products',
-                },
-            },
-            {
-                path: 'lastOrder',
-                populate: {
-                    path: 'customer',
-                },
-            },
-        ])
+        const allowedSortFields = [
+            'name',
+            'email',
+            'createdAt',
+            'lastOrderDate',
+            'totalAmount',
+            'orderCount',
+        ]
 
-        const totalUsers = await User.countDocuments(filters)
+        const safeSortField = allowedSortFields.includes(String(sortField))
+            ? String(sortField)
+            : 'createdAt'
+
+        const sortDirection = sortOrder === 'asc' ? 1 : -1
+
+        pipeline.push({
+            $facet: {
+                customers: [
+                    {
+                        $sort: {
+                            [safeSortField]: sortDirection,
+                            _id: 1,
+                        },
+                    },
+                    { $skip: skip },
+                    { $limit: limit },
+                    {
+                        $lookup: {
+                            from: 'orders',
+                            localField: 'orders',
+                            foreignField: '_id',
+                            as: 'orders',
+                        },
+                    },
+                    {
+                        $lookup: {
+                            from: 'orders',
+                            let: { orderId: '$lastOrder' },
+                            pipeline: [
+                                {
+                                    $match: {
+                                        $expr: {
+                                            $eq: ['$_id', '$$orderId'],
+                                        },
+                                    },
+                                },
+                                {
+                                    $lookup: {
+                                        from: 'products',
+                                        localField: 'products',
+                                        foreignField: '_id',
+                                        as: 'products',
+                                    },
+                                },
+
+                                {
+                                    $lookup: {
+                                        from: 'users',
+                                        let: { customerId: '$customer' },
+                                        pipeline: [
+                                            {
+                                                $match: {
+                                                    $expr: {
+                                                        $eq: [
+                                                            '$_id',
+                                                            '$$customerId',
+                                                        ],
+                                                    },
+                                                },
+                                            },
+                                            {
+                                                $project: {
+                                                    _id: 1,
+                                                    name: 1,
+                                                    email: 1,
+                                                    phone: 1,
+                                                },
+                                            },
+                                        ],
+                                        as: 'customer',
+                                    },
+                                },
+                                {
+                                    $unwind: {
+                                        path: '$customer',
+                                        preserveNullAndEmptyArrays: true,
+                                    },
+                                },
+                            ],
+                            as: 'lastOrder',
+                        },
+                    },
+                    {
+                        $unwind: {
+                            path: '$lastOrder',
+                            preserveNullAndEmptyArrays: true,
+                        },
+                    },
+                    {
+                        $project: {
+                            _id: 1,
+                            name: 1,
+                            email: 1,
+                            phone: 1,
+                            totalAmount: 1,
+                            orderCount: 1,
+                            lastOrderDate: 1,
+                            orders: 1,
+                            lastOrder: 1,
+                            createdAt: 1,
+                            updatedAt: 1,
+                        },
+                    },
+                ],
+                metadata: [{ $count: 'totalUsers' }],
+            },
+        })
+
+        const [result] = await User.aggregate(pipeline)
+
+        const customers = result?.customers ?? []
+        const totalUsers = result?.metadata[0]?.totalUsers ?? 0
         const totalPages = Math.ceil(totalUsers / limit)
 
-        res.status(200).json({
-            customers: users,
+        return res.status(200).json({
+            customers,
             pagination: {
                 totalUsers,
                 totalPages,
@@ -167,7 +251,7 @@ export const getCustomers = async (
             },
         })
     } catch (error) {
-        next(error)
+        return next(error)
     }
 }
 
@@ -191,17 +275,31 @@ export const getCustomerById = async (
 
 // TODO: Добавить guard admin
 // Patch /customers/:id
+
 export const updateCustomer = async (
     req: Request,
     res: Response,
     next: NextFunction
 ) => {
     try {
+        const { name, email, phone } = req.body
+
+        const updateData: Partial<Pick<IUser, 'name' | 'email' | 'phone'>> = {}
+
+        if (name !== undefined) updateData.name = name
+        if (email !== undefined) updateData.email = email
+        if (phone !== undefined) updateData.phone = phone
+
+        if (Object.keys(updateData).length === 0) {
+            throw new BadRequestError('Нет данных для обновления')
+        }
+
         const updatedUser = await User.findByIdAndUpdate(
             req.params.id,
-            req.body,
+            { $set: updateData },
             {
                 new: true,
+                runValidators: true,
             }
         )
             .orFail(
@@ -211,6 +309,7 @@ export const updateCustomer = async (
                     )
             )
             .populate(['orders', 'lastOrder'])
+
         res.status(200).json(updatedUser)
     } catch (error) {
         next(error)

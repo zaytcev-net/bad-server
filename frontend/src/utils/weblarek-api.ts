@@ -75,19 +75,34 @@ class Api {
     protected requestWithRefresh = async <T>(
         endpoint: string,
         options: RequestInit
-    ) => {
+    ): Promise<T> => {
         try {
             return await this.request<T>(endpoint, options)
         } catch (error) {
-            const refreshData = await this.refreshToken()
-            if (!refreshData.success) {
-                return Promise.reject(refreshData)
+            // Обновляем токен только при 401 Unauthorized.
+            if (
+                typeof error !== 'object' ||
+                error === null ||
+                !('statusCode' in error) ||
+                error.statusCode !== 401
+            ) {
+                throw error
             }
+
+            // Получаем новый access-токен.
+            const refreshData = await this.refreshToken()
+
+            if (!refreshData.success) {
+                throw refreshData
+            }
+
             setCookie('accessToken', refreshData.accessToken)
+
+            // Повторяем исходный запрос с новым токеном.
             return await this.request<T>(endpoint, {
                 ...options,
                 headers: {
-                    ...options.headers,
+                    ...(options.headers as Record<string, string>),
                     Authorization: `Bearer ${getCookie('accessToken')}`,
                 },
             })
